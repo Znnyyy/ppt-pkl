@@ -139,6 +139,20 @@
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
 
+    if (lightboxState.open) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeLightbox();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        stepLightbox(1);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        stepLightbox(-1);
+      }
+      return;
+    }
+
     switch (e.key) {
       case 'ArrowRight':
       case 'PageDown':
@@ -374,26 +388,12 @@
     const locked = isFullscreen() || activeMonth === 'total';
     document.body.classList.toggle('is-fullscreen', isFullscreen());
 
-    const lockEl = document.querySelector('#kpi-lock-status strong');
-    if (lockEl) {
-      if (isFullscreen()) {
-        lockEl.textContent = 'Terkunci (Fullscreen)';
-      } else if (activeMonth === 'total') {
-        lockEl.textContent = 'Ringkasan Total';
-      } else {
-        lockEl.textContent = 'Aktif (Per Bulan)';
-      }
-    }
-
-    let pctSum = 0;
-
     attendanceData.forEach((student, idx) => {
       const stats = getRowStats(student, activeMonth);
       const totalDays = stats.h + stats.s + stats.i + stats.a;
       const pct = activeMonth === 'total'
         ? Math.max(0, 100 - (stats.s + stats.i + stats.a))
         : (totalDays > 0 ? (stats.h / totalDays) * 100 : 100);
-      pctSum += pct;
 
       const pctClass = pct >= 95 ? '' : pct >= 85 ? 'warn' : 'low';
       const ket = computeKet(stats);
@@ -418,9 +418,6 @@
       `;
       tbody.appendChild(tr);
     });
-
-    const avgPct = attendanceData.length ? (pctSum / attendanceData.length).toFixed(1) : '0.0';
-    document.querySelector('#kpi-avg strong').textContent = `${avgPct}%`;
 
     if (!locked) {
       tbody.querySelectorAll('.cell-input').forEach((input) => {
@@ -456,8 +453,204 @@
   document.addEventListener('fullscreenchange', renderAttendance);
   document.addEventListener('webkitfullscreenchange', renderAttendance);
 
+  // =========================================================
+  // SLIDES 7-10: Stacked Photo Card Decks + Lightbox
+  // =========================================================
+  const PHOTO_STORAGE_KEY = 'pkl_project_photos_v1';
+  const projectDecks = {
+    canteen: {
+      title: 'SIM Canteen',
+      cards: [
+        { label: 'Dashboard SIM Canteen', owner: 'Mulyana & Salman', defaultImg: 'assets/projects/canteen-1.jpg' },
+        { label: 'Kebutuhan Operasional', owner: 'Mulyana & Salman', defaultImg: 'assets/projects/canteen-2.jpg' },
+        { label: 'Transaksi Cash Flow', owner: 'Mulyana & Salman', defaultImg: 'assets/projects/canteen-3.jpg' }
+      ]
+    },
+    indekost: {
+      title: 'SIM Indekost',
+      cards: [
+        { label: 'Dashboard Operasional', owner: 'Daffa & Zaki', defaultImg: 'assets/projects/indekost-1.png' },
+        { label: 'Data Penghuni', owner: 'Daffa & Zaki', defaultImg: 'assets/projects/indekost-2.jpg' },
+        { label: 'Laporan Keuangan', owner: 'Daffa & Zaki', defaultImg: 'assets/projects/indekost-3.jpg' }
+      ]
+    },
+    uniform: {
+      title: 'SIM Uniform',
+      cards: [
+        { label: 'Data Pesanan Seragam', owner: 'Danang & Silmi', defaultImg: 'assets/projects/uniform-1.png' },
+        { label: 'Pengiriman Stok', owner: 'Danang & Silmi', defaultImg: 'assets/projects/uniform-2.png' },
+        { label: 'Jadwal Pengambilan & Serah Terima', owner: 'Danang & Silmi', defaultImg: 'assets/projects/uniform-3.png' }
+      ]
+    },
+    uks: {
+      title: 'SIM UKS — Pemeriksaan Kesehatan',
+      cards: [
+        { label: 'Fitur Tanda Vital', owner: 'Salman Ilyas Alfarisi', defaultImg: 'assets/projects/uks-tanda-vital.jpg' },
+        { label: 'Fitur Tes Darah', owner: 'Muhammad Zaki Huysyairi', defaultImg: 'assets/projects/uks-tes-darah.jpg' },
+        { label: 'Fitur Kebersihan Diri', owner: 'Muhamad Mulyana Julpiansyah', defaultImg: 'assets/projects/uks-kebersihan-diri.jpg' },
+        { label: 'Fitur Telinga', owner: 'Muhammad Danang Pradipta Kusmana', defaultImg: 'assets/projects/uks-telinga.jpg' },
+        { label: 'Fitur Kesehatan Gigi & Mulut', owner: 'Muhammad Daffa Adzani', defaultImg: 'assets/projects/uks-gigi-mulut.jpg' },
+        { label: 'Fitur Mata', owner: 'Muhammad Abdurrahim As-Silmi', defaultImg: 'assets/projects/uks-mata.jpg' }
+      ]
+    }
+  };
+
+  function loadCustomPhotos() {
+    try {
+      const raw = localStorage.getItem(PHOTO_STORAGE_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (_) { /* ignore */ }
+    return {};
+  }
+
+  let customPhotos = loadCustomPhotos();
+  const deckActiveIndex = { canteen: 0, indekost: 0, uniform: 0, uks: 0 };
+
+  function saveCustomPhotos() {
+    try {
+      localStorage.setItem(PHOTO_STORAGE_KEY, JSON.stringify(customPhotos));
+    } catch (_) { /* ignore */ }
+  }
+
+  function getCardImage(projectKey, idx) {
+    return customPhotos[`${projectKey}_${idx}`] || projectDecks[projectKey].cards[idx]?.defaultImg || null;
+  }
+
+  function buildPlaceholderHTML(projectTitle, card) {
+    return `
+      <div class="shot-placeholder">
+        <div class="shot-topbar">
+          <div class="shot-dots"><i></i><i></i><i></i></div>
+          <span>${projectTitle} &middot; ${card.label}</span>
+        </div>
+        <div class="shot-wire">
+          <div class="wire-bar accent"></div>
+          <div class="wire-grid">
+            <div class="wire-box"></div>
+            <div class="wire-box"></div>
+            <div class="wire-box"></div>
+          </div>
+          <div class="wire-bar" style="width:72%"></div>
+          <div class="wire-bar" style="width:48%"></div>
+        </div>
+      </div>`;
+  }
+
+  function renderDeck(projectKey) {
+    const mount = document.querySelector(`.deck-mount[data-project="${projectKey}"]`);
+    if (!mount) return;
+    const deck = projectDecks[projectKey];
+    const activeIdx = deckActiveIndex[projectKey];
+    const total = deck.cards.length;
+
+    mount.innerHTML = `
+      <div class="photo-deck">
+        <div class="deck-stack">
+          ${deck.cards.map((card, idx) => {
+            const offset = (idx - activeIdx + total) % total;
+            const pos = offset <= 2 ? String(offset) : 'hidden';
+            const imgSrc = getCardImage(projectKey, idx);
+            const media = imgSrc
+              ? `<img src="${imgSrc}" alt="${deck.title} - ${card.label}" />`
+              : buildPlaceholderHTML(deck.title, card);
+
+            return `
+              <div class="deck-card" data-pos="${pos}" data-card-idx="${idx}" title="Klik untuk melihat atau menggeser foto">
+                <div class="deck-card-media">
+                  ${media}
+                </div>
+                <div class="deck-card-foot">
+                  <strong>${card.label}</strong>
+                  <span>${idx + 1} / ${total}</span>
+                </div>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    // Sync UKS matrix highlight if applicable
+    if (projectKey === 'uks') {
+      document.querySelectorAll('.uks-clickable').forEach((btn) => {
+        btn.classList.toggle('active', Number(btn.dataset.uksIdx) === activeIdx);
+      });
+    }
+
+    // Bind card clicks: front card opens lightbox, behind card brings to front
+    mount.querySelectorAll('.deck-card').forEach((cardEl) => {
+      cardEl.addEventListener('click', () => {
+        const idx = Number(cardEl.dataset.cardIdx);
+        if (idx === deckActiveIndex[projectKey]) {
+          openLightbox(projectKey, idx);
+        } else {
+          deckActiveIndex[projectKey] = idx;
+          renderDeck(projectKey);
+        }
+      });
+    });
+  }
+
+  // Clickable UKS feature cells jump to that card in the UKS deck
+  document.querySelectorAll('.uks-clickable').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      deckActiveIndex.uks = Number(btn.dataset.uksIdx);
+      renderDeck('uks');
+    });
+  });
+
+  // Lightbox Modal Logic
+  const lightboxEl = document.getElementById('photo-lightbox');
+  const lightboxProjectEl = document.getElementById('lightbox-project');
+  const lightboxTitleEl = document.getElementById('lightbox-title');
+  const lightboxCounterEl = document.getElementById('lightbox-counter');
+  const lightboxMediaEl = document.getElementById('lightbox-media');
+  const lightboxState = { open: false, projectKey: 'canteen', idx: 0 };
+
+  function renderLightbox() {
+    const deck = projectDecks[lightboxState.projectKey];
+    const card = deck.cards[lightboxState.idx];
+    const total = deck.cards.length;
+    const imgSrc = getCardImage(lightboxState.projectKey, lightboxState.idx);
+
+    lightboxProjectEl.textContent = `${deck.title} — ${card.owner}`;
+    lightboxTitleEl.textContent = card.label;
+    lightboxCounterEl.textContent = `${lightboxState.idx + 1} / ${total}`;
+    lightboxMediaEl.innerHTML = imgSrc
+      ? `<img src="${imgSrc}" alt="${deck.title} - ${card.label}" />`
+      : buildPlaceholderHTML(deck.title, card);
+  }
+
+  function openLightbox(projectKey, idx) {
+    lightboxState.open = true;
+    lightboxState.projectKey = projectKey;
+    lightboxState.idx = idx;
+    renderLightbox();
+    lightboxEl.classList.add('open');
+    lightboxEl.setAttribute('aria-hidden', 'false');
+  }
+
+  function closeLightbox() {
+    lightboxState.open = false;
+    lightboxEl.classList.remove('open');
+    lightboxEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function stepLightbox(delta) {
+    const total = projectDecks[lightboxState.projectKey].cards.length;
+    lightboxState.idx = (lightboxState.idx + delta + total) % total;
+    deckActiveIndex[lightboxState.projectKey] = lightboxState.idx;
+    renderDeck(lightboxState.projectKey);
+    renderLightbox();
+  }
+
+  document.getElementById('btn-close-lightbox').addEventListener('click', closeLightbox);
+  document.getElementById('lightbox-backdrop').addEventListener('click', closeLightbox);
+  document.getElementById('lightbox-prev').addEventListener('click', () => stepLightbox(-1));
+  document.getElementById('lightbox-next').addEventListener('click', () => stepLightbox(1));
+
   // Init
   buildNavUI();
   updateUI();
   renderAttendance();
+  Object.keys(projectDecks).forEach(renderDeck);
 })();
